@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Signage Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<script src="https://cdn.socket.io/4.5.0/socket.io.min.js"></script>
+<style>
+:root {
+    --bg: #0b0e14;
+    --surface: #12151c;
+    --surface-2: #171b24;
+    --border: #232838;
+    --text: #e6e9ef;
+    --muted: #8b93a7;
+    --accent: #5b8cff;
+    --accent-dim: rgba(91,140,255,.14);
+    --success: #35d499;
+    --success-dim: rgba(53,212,153,.14);
+    --warning: #f5a623;
+    --danger: #ef5350;
+    --danger-dim: rgba(239,83,80,.14);
+    --radius: 10px;
+}
+* { box-sizing: border-box; }
+body {
+    background: var(--bg); color: var(--text); margin: 0;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+.mono { font-family: 'JetBrains Mono', 'Courier New', monospace; }
+
+/* ---------- top bar ---------- */
+.top-bar {
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    padding: 0.7rem 1.5rem; display: flex; align-items: center; gap: 1.1rem;
+    position: sticky; top: 0; z-index: 100;
+}
+.brand { font-weight: 800; font-size: 1rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 0.5rem; white-space: nowrap; }
+.brand .bi { color: var(--accent); font-size: 1.15rem; }
+.now-playing {
+    flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 0.42rem 0.9rem; font-size: 0.82rem; color: var(--muted);
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: flex; align-items: center; gap: 0.5rem;
+}
+.now-playing .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--success); flex-shrink: 0; animation: pulse 1.8s infinite; }
+.now-playing .pulse.off { background: var(--border); animation: none; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+.now-playing .title { color: var(--text); font-weight: 500; }
+.top-bar .right { display: flex; align-items: center; gap: 0.9rem; white-space: nowrap; }
+#clock { font-size: 0.8rem; color: var(--muted); }
+.live-badge { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; color: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 50%; }
+.dot.on { background: var(--success); box-shadow: 0 0 6px var(--success); }
+.dot.off { background: var(--danger); }
+.stream-link {
+    text-decoration: none; color: var(--text); background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 7px; padding: 0.4rem 0.8rem; font-size: 0.82rem; display: flex; align-items: center; gap: 0.4rem;
+    transition: all .15s;
+}
+.stream-link:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ---------- layout ---------- */
+.main { display: flex; min-height: calc(100vh - 55px); }
+.sidebar { width: 200px; background: var(--surface); border-right: 1px solid var(--border); padding: 1.2rem 0; flex-shrink: 0; }
+.nav-item {
+    padding: 0.6rem 1.3rem; cursor: pointer; display: flex; align-items: center; gap: 0.65rem;
+    font-size: 0.88rem; font-weight: 500; color: var(--muted); border-left: 3px solid transparent; transition: all 0.15s;
+}
+.nav-item .bi { font-size: 1rem; width: 18px; text-align: center; }
+.nav-item:hover { background: rgba(255,255,255,0.03); color: var(--text); }
+.nav-item.active { color: var(--accent); border-left-color: var(--accent); background: var(--accent-dim); }
+.content { flex: 1; padding: 1.6rem; overflow: auto; }
+.page { display: none; }
+.page.active { display: block; }
+
+/* ---------- cards ---------- */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.stat-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin-bottom: 1.4rem; }
+.stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.1rem 1.25rem; }
+.stat-card .top-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.6rem; }
+.stat-card .icon-badge { width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1rem; }
+.stat-card .value { font-size: 1.65rem; font-weight: 700; line-height: 1; letter-spacing: -0.01em; }
+.stat-card .label { font-size: 0.78rem; color: var(--muted); margin-top: 0.3rem; }
+.stat-card .sub { font-size: 0.74rem; color: var(--muted); margin-top: 0.55rem; }
+.progress-thin { height: 5px; background: var(--surface-2); border-radius: 3px; margin-top: 0.55rem; overflow: hidden; }
+.progress-fill { height: 5px; border-radius: 3px; transition: width 0.4s; }
+
+/* ---------- controls bar ---------- */
+.controls-bar {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 0.85rem 1.1rem; margin-bottom: 1.4rem; display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;
+}
+.controls-bar .group-label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-right: 0.3rem; font-weight: 600; }
+.btn {
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text); border-radius: 7px;
+    padding: 0.44rem 0.9rem; font-size: 0.83rem; font-weight: 500; cursor: pointer; display: inline-flex;
+    align-items: center; gap: 0.4rem; transition: all 0.15s; font-family: inherit;
+}
+.btn:hover { border-color: #3a4257; background: #1c2130; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: #4879ee; }
+.btn.ghost-success { color: var(--success); border-color: rgba(53,212,153,.35); }
+.btn.ghost-success:hover { background: var(--success-dim); }
+.btn.ghost-danger { color: var(--danger); border-color: rgba(239,83,80,.35); }
+.btn.ghost-danger:hover { background: var(--danger-dim); }
+.btn.small { padding: 0.32rem 0.65rem; font-size: 0.78rem; }
+.spacer { flex: 1; }
+.divider-v { width: 1px; align-self: stretch; background: var(--border); margin: 0 0.2rem; }
+
+/* ---------- section heading ---------- */
+.section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.7rem; }
+.section-head h2 { font-size: 1rem; font-weight: 700; margin: 0; }
+.section-head .desc { font-size: 0.8rem; color: var(--muted); margin-top: 0.2rem; }
+
+/* ---------- search / filter ---------- */
+.toolbar { display: flex; gap: 0.6rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; }
+.search-input {
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; padding: 0.48rem 0.9rem 0.48rem 2.1rem; font-size: 0.85rem; width: 260px;
+    font-family: inherit;
+}
+.search-input:focus { outline: none; border-color: var(--accent); }
+.search-wrap { position: relative; }
+.search-wrap .bi { position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 0.85rem; }
+.filter-pill { background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); border-radius: 20px; padding: 0.35rem 0.85rem; font-size: 0.8rem; cursor: pointer; transition: all .15s; }
+.filter-pill.active { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
+.count-label { font-size: 0.8rem; color: var(--muted); margin-left: auto; }
+
+/* ---------- table ---------- */
+.table-wrap { overflow-x: auto; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.data-table th {
+    background: var(--surface-2); color: var(--muted); font-weight: 600; font-size: 0.72rem;
+    text-transform: uppercase; letter-spacing: 0.05em; padding: 0.65rem 0.9rem; border-bottom: 1px solid var(--border); text-align: left;
+}
+.data-table td { padding: 0.6rem 0.9rem; border-bottom: 1px solid var(--surface-2); vertical-align: middle; }
+.data-table tr:last-child td { border-bottom: none; }
+.data-table tr:hover td { background: rgba(255,255,255,0.015); }
+.data-table tr.row-disabled td { opacity: 0.45; }
+.filename { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.74rem; font-weight: 600; padding: 0.18rem 0.55rem; border-radius: 20px; }
+.badge.on { color: var(--success); background: var(--success-dim); }
+.badge.off { color: var(--muted); background: var(--surface-2); }
+.icon-btn {
+    background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 6px;
+    width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all .15s;
+}
+.icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+.empty-state { text-align: center; padding: 3rem 1rem; color: var(--muted); }
+.empty-state .bi { font-size: 2rem; opacity: 0.4; margin-bottom: 0.6rem; display: block; }
+
+/* ---------- pagination ---------- */
+.pager { display: flex; align-items: center; gap: 0.7rem; padding: 0.85rem 0.9rem; border-top: 1px solid var(--border); font-size: 0.82rem; color: var(--muted); }
+.pager .spacer { flex: 1; }
+
+/* ---------- dashboard extras ---------- */
+.grid-2 { display: grid; grid-template-columns: 1.3fr 1fr; gap: 1.1rem; }
+@media (max-width: 1100px) { .grid-2 { grid-template-columns: 1fr; } }
+.panel-title { font-size: 0.76rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; margin-bottom: 0.9rem; }
+.now-playing-hero { display: flex; align-items: center; gap: 1rem; }
+.now-playing-hero .art { width: 56px; height: 56px; border-radius: 10px; background: var(--accent-dim); display: flex; align-items: center; justify-content: center; color: var(--accent); font-size: 1.5rem; flex-shrink: 0; }
+.now-playing-hero .name { font-size: 1.05rem; font-weight: 600; word-break: break-word; }
+.now-playing-hero .status { font-size: 0.8rem; color: var(--muted); margin-top: 0.2rem; }
+.kv-row { display: flex; justify-content: space-between; padding: 0.55rem 0; border-bottom: 1px solid var(--surface-2); font-size: 0.85rem; }
+.kv-row:last-child { border-bottom: none; }
+.kv-row .k { color: var(--muted); }
+.kv-row .v { font-weight: 600; }
+.preview-list .row { display: flex; align-items: center; gap: 0.7rem; padding: 0.5rem 0; border-bottom: 1px solid var(--surface-2); font-size: 0.84rem; }
+.preview-list .row:last-child { border-bottom: none; }
+.preview-list .pos { color: var(--muted); width: 22px; text-align: right; flex-shrink: 0; font-size: 0.78rem; }
+.preview-list .fn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-list .dur { color: var(--muted); font-size: 0.78rem; flex-shrink: 0; }
+
+/* ---------- toasts ---------- */
+#toast-container { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 9999; display: flex; flex-direction: column; gap: 0.5rem; }
+.toast-msg {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.7rem 1rem;
+    font-size: 0.83rem; min-width: 230px; box-shadow: 0 8px 24px rgba(0,0,0,.35); animation: fadeIn 0.2s;
+    display: flex; align-items: center; gap: 0.55rem;
+}
+.toast-msg.ok { border-left: 3px solid var(--success); }
+.toast-msg.err { border-left: 3px solid var(--danger); }
+.toast-msg.info { border-left: 3px solid var(--accent); }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+/* ---------- mobile nav ---------- */
+.hamburger-btn { display: none; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); border-radius: 7px; width: 34px; height: 34px; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; }
+.sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 199; }
+.logout-btn { background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 7px; width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: all .15s; }
+.logout-btn:hover { border-color: var(--danger); color: var(--danger); }
+
+/* ---------- toggle switch ---------- */
+.switch { display: inline-flex; align-items: center; gap: 0.55rem; cursor: pointer; user-select: none; font-size: 0.83rem; color: var(--text); font-weight: 500; }
+.switch-track { width: 36px; height: 20px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); position: relative; transition: background .15s, border-color .15s; flex-shrink: 0; }
+.switch-track::after { content: ''; position: absolute; top: 1px; left: 1px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+.switch.on .switch-track { background: var(--accent-dim); border-color: var(--accent); }
+.switch.on .switch-track::after { transform: translateX(16px); background: var(--accent); }
+
+@media (max-width: 900px) {
+    .hamburger-btn { display: inline-flex; }
+    .sidebar {
+        display: block; position: fixed; top: 0; bottom: 0; left: 0; width: 220px; z-index: 200;
+        transform: translateX(-100%); transition: transform 0.2s ease; overflow-y: auto;
+    }
+    .sidebar.open { transform: translateX(0); }
+    .sidebar-overlay.open { display: block; }
+    .now-playing { display: none; }
+    .stat-cards { grid-template-columns: repeat(2, 1fr); }
+}
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+    <button class="hamburger-btn" onclick="toggleSidebar()"><i class="bi bi-list"></i></button>
+    <div class="brand"><i class="bi bi-tv-fill"></i> Signage Control</div>
+    <div class="now-playing">
+        <span class="pulse off" id="np-pulse"></span>
+        <span>Now playing:</span>
+        <span class="title" id="now-playing-text">—</span>
+    </div>
+    <div class="right">
+        <span id="clock" class="mono"></span>
+        <span class="live-badge"><span class="dot" id="status-dot"></span><span id="status-label">Connecting</span></span>
+        <a href="/stream" target="_blank" class="stream-link"><i class="bi bi-cast"></i> Live Stream</a>
+        <form method="post" action="/logout" style="margin:0"><button type="submit" class="logout-btn" title="Sign out"><i class="bi bi-box-arrow-right"></i></button></form>
+    </div>
+</div>
+
+<div class="sidebar-overlay" id="sidebar-overlay" onclick="toggleSidebar(false)"></div>
+<div class="main">
+<div class="sidebar" id="sidebar">
+    <div class="nav-item active" data-page="dashboard" onclick="showPage('dashboard', this)"><i class="bi bi-grid-1x2-fill"></i> Dashboard</div>
+    <div class="nav-item" data-page="videos" onclick="showPage('videos', this)"><i class="bi bi-film"></i> Videos</div>
+    <div class="nav-item" data-page="playlist" onclick="showPage('playlist', this)"><i class="bi bi-collection-play-fill"></i> Playlist</div>
+</div>
+
+<div class="content">
+
+    <div class="stat-cards">
+        <div class="stat-card">
+            <div class="top-row"><div class="icon-badge" style="background:var(--success-dim);color:var(--success)"><i class="bi bi-play-circle-fill"></i></div></div>
+            <div class="value" id="stat-status">—</div>
+            <div class="label">Player Status</div>
+            <div class="sub" id="stat-uptime"></div>
+        </div>
+        <div class="stat-card">
+            <div class="top-row"><div class="icon-badge" style="background:var(--accent-dim);color:var(--accent)"><i class="bi bi-film"></i></div></div>
+            <div class="value" id="stat-videos">0</div>
+            <div class="label">Videos Enabled</div>
+            <div class="sub" id="stat-videos-total"></div>
+        </div>
+        <div class="stat-card">
+            <div class="top-row"><div class="icon-badge" style="background:rgba(245,166,35,.14);color:var(--warning)"><i class="bi bi-hdd-fill"></i></div></div>
+            <div class="value" id="stat-storage">—</div>
+            <div class="label" id="storage-label">Video Drive</div>
+            <div class="progress-thin"><div class="progress-fill" id="storage-bar" style="width:0%;background:var(--warning)"></div></div>
+            <div class="sub" id="stat-storage-detail"></div>
+        </div>
+        <div class="stat-card">
+            <div class="top-row"><div class="icon-badge" style="background:var(--accent-dim);color:var(--accent)"><i class="bi bi-collection-play"></i></div></div>
+            <div class="value" id="stat-playlist">0</div>
+            <div class="label">Playlist Items</div>
+            <div class="sub" id="stat-temp"></div>
+        </div>
+    </div>
+
+    <div class="controls-bar">
+        <span class="group-label">Player</span>
+        <button class="btn" onclick="controlPlayer('restart')"><i class="bi bi-arrow-repeat"></i> Restart</button>
+        <button class="btn" onclick="controlPlayer('previous')"><i class="bi bi-skip-backward-fill"></i> Previous</button>
+        <button class="btn" onclick="controlPlayer('next')"><i class="bi bi-skip-forward-fill"></i> Next</button>
+        <button class="btn ghost-danger" onclick="controlPlayer('stop')"><i class="bi bi-stop-fill"></i> Stop</button>
+        <div class="divider-v"></div>
+        <button class="btn" onclick="triggerScan()"><i class="bi bi-search"></i> Scan Folder</button>
+        <div class="divider-v"></div>
+        <div class="switch" id="clock-switch" onclick="toggleClockOverlay()">
+            <span class="switch-track"></span>
+            <span><i class="bi bi-clock"></i> On-Screen Clock</span>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn primary" onclick="buildAllPlaylist()"><i class="bi bi-check2-all"></i> Select All Videos &rarr; Playlist</button>
+    </div>
+
+    <!-- Dashboard -->
+    <div class="page active" id="page-dashboard">
+        <div class="grid-2">
+            <div class="card p-3" style="padding:1.2rem">
+                <div class="panel-title">Currently Playing</div>
+                <div class="now-playing-hero">
+                    <div class="art"><i class="bi bi-film"></i></div>
+                    <div>
+                        <div class="name" id="hero-video-name">—</div>
+                        <div class="status" id="hero-status">Checking player status…</div>
+                    </div>
+                </div>
+                <div style="margin-top:1.3rem">
+                    <div class="kv-row"><span class="k">Uptime</span><span class="v" id="kv-uptime">—</span></div>
+                    <div class="kv-row"><span class="k">CPU Temperature</span><span class="v" id="kv-temp">—</span></div>
+                    <div class="kv-row"><span class="k">Videos Available</span><span class="v" id="kv-videos">—</span></div>
+                    <div class="kv-row"><span class="k">Playlist Size</span><span class="v" id="kv-playlist">—</span></div>
+                </div>
+            </div>
+            <div class="card p-3" style="padding:1.2rem">
+                <div class="panel-title">Up Next</div>
+                <div class="preview-list" id="dash-preview">Loading…</div>
+                <button class="btn small" style="margin-top:1rem;width:100%;justify-content:center" onclick="showPage('playlist', document.querySelector('[data-page=playlist]'))">
+                    <i class="bi bi-collection-play"></i> View full playlist
+                </button>
+            </div>
+        </div>
+        <div class="card p-3" style="padding:1.2rem;margin-top:1.1rem">
+            <div class="panel-title">Recently Played</div>
+            <div class="preview-list" id="dash-recent">Loading…</div>
+        </div>
+    </div>
+
+    <!-- Videos -->
+    <div class="page" id="page-videos">
+        <div class="section-head">
+            <div>
+                <h2>Video Library</h2>
+                <div class="desc">Enable or disable individual videos — only enabled videos are included when you rebuild the playlist.</div>
+            </div>
+        </div>
+        <div class="toolbar">
+            <div class="search-wrap">
+                <i class="bi bi-search"></i>
+                <input class="search-input" id="video-search" placeholder="Search videos..." oninput="onVideoSearch()">
+            </div>
+            <div class="filter-pill active" data-filter="all" onclick="setVideoFilter('all', this)">All</div>
+            <div class="filter-pill" data-filter="enabled" onclick="setVideoFilter('enabled', this)">Enabled</div>
+            <div class="filter-pill" data-filter="disabled" onclick="setVideoFilter('disabled', this)">Disabled</div>
+            <div class="divider-v" style="height:22px"></div>
+            <button class="btn small ghost-success" onclick="bulkToggle(1)"><i class="bi bi-check2-all"></i> Enable All Shown</button>
+            <button class="btn small ghost-danger" onclick="bulkToggle(0)"><i class="bi bi-slash-circle"></i> Disable All Shown</button>
+            <span class="count-label" id="video-count-label"></span>
+        </div>
+        <div class="card">
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead>
+                        <tr><th>Filename</th><th>Duration</th><th>Resolution</th><th>Plays</th><th>Status</th><th></th></tr>
+                    </thead>
+                    <tbody id="videos-tbody"></tbody>
+                </table>
+            </div>
+            <div class="pager" id="videos-pager"></div>
+        </div>
+    </div>
+
+    <!-- Playlist -->
+    <div class="page" id="page-playlist">
+        <div class="section-head">
+            <div>
+                <h2>Active Playlist</h2>
+                <div class="desc" id="playlist-desc">The queue currently loaded into the player, in play order.</div>
+            </div>
+        </div>
+        <div class="card">
+            <div class="table-wrap">
+                <table class="data-table">
+                    <thead><tr><th style="width:60px">#</th><th>Filename</th><th>Duration</th></tr></thead>
+                    <tbody id="playlist-tbody"></tbody>
+                </table>
+            </div>
+            <div class="pager" id="playlist-pager"></div>
+        </div>
+    </div>
+
+</div>
+</div>
+
+<div id="toast-container"></div>
+
+<script>
+// Session expired mid-visit (e.g. server restarted and rotated an unpersisted
+// key, or the cookie aged out) -> bounce to the login screen instead of
+// silently failing every request.
+const _rawFetch = window.fetch;
+window.fetch = function (...args) {
+    return _rawFetch(...args).then(res => {
+        if (res.status === 401) { window.location.href = '/login'; }
+        return res;
+    });
+};
+
+const socket = io();
+
+// ---------------- clock ----------------
+setInterval(() => { document.getElementById('clock').textContent = new Date().toLocaleString(); }, 1000);
+
+// ---------------- socket / live status ----------------
+socket.on('connect', () => setConn(true));
+socket.on('disconnect', () => setConn(false));
+socket.on('status_update', applyStatus);
+
+function setConn(on) {
+    document.getElementById('status-dot').className = 'dot ' + (on ? 'on' : 'off');
+    document.getElementById('status-label').textContent = on ? 'Live' : 'Offline';
+}
+
+function toast(msg, type='ok') {
+    const t = document.createElement('div');
+    t.className = `toast-msg ${type}`;
+    const icons = {ok:'bi-check-circle-fill', err:'bi-x-circle-fill', info:'bi-info-circle-fill'};
+    t.innerHTML = `<i class="bi ${icons[type]||icons.info}"></i> ${msg}`;
+    document.getElementById('toast-container').appendChild(t);
+    setTimeout(() => t.remove(), 3500);
+}
+
+// ---------------- navigation ----------------
+function showPage(name, el) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    document.getElementById('page-' + name).classList.add('active');
+    if (el) el.classList.add('active');
+    toggleSidebar(false);
+
+    if (name === 'videos') fetchVideos();
+    if (name === 'playlist') fetchPlaylist();
+    if (name === 'dashboard') { loadDashboardPreview(); loadRecent(); }
+}
+
+// ---------------- mobile nav ----------------
+function toggleSidebar(force) {
+    const sidebar = document.getElementById('sidebar');
+    const overlay = document.getElementById('sidebar-overlay');
+    const open = force !== undefined ? force : !sidebar.classList.contains('open');
+    sidebar.classList.toggle('open', open);
+    overlay.classList.toggle('open', open);
+}
+
+// ---------------- status ----------------
+function loadStatus() {
+    fetch('/api/status').then(r => r.json()).then(applyStatus);
+    fetch('/api/storage').then(r => r.json()).then(data => {
+        const v = data.videos;
+        if (!v) return;
+        document.getElementById('storage-label').textContent = v.same_as_system ? 'System Drive' : 'Video Drive';
+        document.getElementById('stat-storage').textContent = v.used_gb + ' GB';
+        document.getElementById('stat-storage-detail').textContent = `${v.free_gb} GB free of ${v.total_gb} GB`;
+        const bar = document.getElementById('storage-bar');
+        bar.style.width = v.percent + '%';
+        bar.style.background = v.percent > 85 ? 'var(--danger)' : v.percent > 65 ? 'var(--warning)' : 'var(--success)';
+    });
+}
+
+function applyStatus(data) {
+    const playing = data.player_status === 'playing';
+    document.getElementById('stat-status').textContent = playing ? 'Playing' : 'Stopped';
+    document.getElementById('stat-status').style.color = playing ? 'var(--success)' : 'var(--danger)';
+    document.getElementById('stat-uptime').textContent = 'Up ' + (data.uptime || 'N/A');
+    document.getElementById('stat-videos').textContent = data.video_enabled ?? 0;
+    document.getElementById('stat-videos-total').textContent = (data.video_total ?? 0) + ' total in library';
+    document.getElementById('stat-playlist').textContent = data.playlist_count ?? 0;
+    document.getElementById('stat-temp').textContent = data.cpu_temp ? 'CPU ' + data.cpu_temp + '°C' : '';
+
+    const npPulse = document.getElementById('np-pulse');
+    npPulse.classList.toggle('off', !playing);
+    document.getElementById('now-playing-text').textContent = data.current_video || (playing ? 'Playing…' : 'Stopped');
+
+    document.getElementById('hero-video-name').textContent = data.current_video || (playing ? 'Playing…' : '—');
+    document.getElementById('hero-status').textContent = playing ? 'Playing now' : 'Player is stopped';
+    document.getElementById('kv-uptime').textContent = data.uptime || 'N/A';
+    document.getElementById('kv-temp').textContent = data.cpu_temp ? data.cpu_temp + '°C' : 'N/A';
+    document.getElementById('kv-videos').textContent = `${data.video_enabled ?? 0} enabled / ${data.video_total ?? 0} total`;
+    document.getElementById('kv-playlist').textContent = data.playlist_count ?? 0;
+}
+
+// ---------------- videos ----------------
+let videoState = { page: 1, pageSize: 50, q: '', filter: 'all' };
+let searchDebounce = null;
+
+function onVideoSearch() {
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => {
+        videoState.q = document.getElementById('video-search').value.trim();
+        videoState.page = 1;
+        fetchVideos();
+    }, 300);
+}
+
+function setVideoFilter(filter, el) {
+    videoState.filter = filter;
+    videoState.page = 1;
+    document.querySelectorAll('.filter-pill').forEach(p => p.classList.remove('active'));
+    el.classList.add('active');
+    fetchVideos();
+}
+
+function fetchVideos() {
+    const params = new URLSearchParams({
+        page: videoState.page, page_size: videoState.pageSize,
+        q: videoState.q, filter: videoState.filter
+    });
+    fetch('/api/videos?' + params).then(r => r.json()).then(data => {
+        document.getElementById('video-count-label').textContent = data.total + ' video' + (data.total === 1 ? '' : 's');
+        const tbody = document.getElementById('videos-tbody');
+        if (!data.videos.length) {
+            tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><i class="bi bi-film"></i>No videos match this view</div></td></tr>`;
+        } else {
+            tbody.innerHTML = data.videos.map(v => `
+                <tr class="${v.enabled ? '' : 'row-disabled'}">
+                    <td class="filename" title="${escapeHtml(v.filename)}">${escapeHtml(v.filename)}</td>
+                    <td>${v.duration ? fmtDur(v.duration) : '—'}</td>
+                    <td>${v.width && v.height ? v.width+'×'+v.height : '—'}</td>
+                    <td>${v.play_count || 0}</td>
+                    <td><span class="badge ${v.enabled ? 'on' : 'off'}">${v.enabled ? 'Enabled' : 'Disabled'}</span></td>
+                    <td><button class="icon-btn" onclick="toggleVideo(${v.id},${!!v.enabled})" title="${v.enabled?'Disable':'Enable'}">
+                        <i class="bi bi-${v.enabled?'pause-fill':'play-fill'}"></i>
+                    </button></td>
+                </tr>`).join('');
+        }
+        renderPager('videos-pager', data, p => { videoState.page = p; fetchVideos(); });
+    });
+}
+
+function toggleVideo(id, current) {
+    fetch(`/api/video/${id}/toggle`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({enabled: current ? 0 : 1})
+    }).then(r => r.json()).then(d => {
+        if (d.success) { fetchVideos(); toast(current ? 'Video disabled' : 'Video enabled'); }
+    });
+}
+
+function bulkToggle(enabled) {
+    const verb = enabled ? 'enable' : 'disable';
+    const scope = videoState.q || videoState.filter !== 'all'
+        ? 'every video matching the current search/filter' : 'every video in the library';
+    if (!confirm(`Are you sure you want to ${verb} ${scope}?`)) return;
+    fetch('/api/videos/bulk-toggle', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ enabled, q: videoState.q, filter: videoState.filter })
+    }).then(r => r.json()).then(d => {
+        if (d.success) { fetchVideos(); toast(`${d.affected} video${d.affected===1?'':'s'} ${verb}d`); }
+        else { toast(d.error || 'Failed', 'err'); }
+    }).catch(() => toast('Connection error', 'err'));
+}
+
+// ---------------- playlist ----------------
+let playlistState = { page: 1, pageSize: 50 };
+
+function fetchPlaylist() {
+    const params = new URLSearchParams({ page: playlistState.page, page_size: playlistState.pageSize });
+    fetch('/api/playlist?' + params).then(r => r.json()).then(data => {
+        document.getElementById('playlist-desc').textContent =
+            `The queue currently loaded into the player, in play order — ${data.total} video${data.total===1?'':'s'} total.`;
+        const tbody = document.getElementById('playlist-tbody');
+        if (!data.items.length) {
+            tbody.innerHTML = `<tr><td colspan="3"><div class="empty-state"><i class="bi bi-collection-play"></i>Playlist is empty — use "Select All Videos" to build one</div></td></tr>`;
+        } else {
+            const start = (data.page - 1) * data.page_size;
+            tbody.innerHTML = data.items.map((item, i) => `
+                <tr>
+                    <td style="color:var(--muted)">${start + i + 1}</td>
+                    <td class="filename" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</td>
+                    <td>${item.duration ? fmtDur(item.duration) : '—'}</td>
+                </tr>`).join('');
+        }
+        renderPager('playlist-pager', data, p => { playlistState.page = p; fetchPlaylist(); });
+    });
+}
+
+function loadDashboardPreview() {
+    fetch('/api/playlist?page=1&page_size=8').then(r => r.json()).then(data => {
+        const el = document.getElementById('dash-preview');
+        if (!data.items.length) {
+            el.innerHTML = `<div class="empty-state"><i class="bi bi-collection-play"></i>No playlist yet</div>`;
+            return;
+        }
+        el.innerHTML = data.items.map((item, i) => `
+            <div class="row">
+                <span class="pos">${i+1}</span>
+                <span class="fn" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</span>
+                <span class="dur">${item.duration ? fmtDur(item.duration) : '—'}</span>
+            </div>`).join('');
+    });
+}
+
+// ---------------- recently played ----------------
+function loadRecent() {
+    fetch('/api/recent').then(r => r.json()).then(rows => {
+        const el = document.getElementById('dash-recent');
+        if (!rows.length) {
+            el.innerHTML = `<div class="empty-state"><i class="bi bi-clock-history"></i>Nothing played yet</div>`;
+            return;
+        }
+        el.innerHTML = rows.map(r => `
+            <div class="row">
+                <span class="fn" title="${escapeHtml(r.filename || 'Unknown')}">${escapeHtml(r.filename || 'Unknown')}</span>
+                <span class="dur">${relativeTime(r.start_time)}</span>
+            </div>`).join('');
+    }).catch(() => {
+        document.getElementById('dash-recent').innerHTML = `<div class="empty-state">Could not load history</div>`;
+    });
+}
+
+// ---------------- pagination widget ----------------
+function renderPager(elId, data, onPage) {
+    const el = document.getElementById(elId);
+    if (data.total === 0) { el.innerHTML = ''; return; }
+    const { page, total_pages, total } = data;
+    el.innerHTML = '';
+    const info = document.createElement('span');
+    info.textContent = `Page ${page} of ${total_pages} · ${total.toLocaleString()} total`;
+    const spacer = document.createElement('span'); spacer.className = 'spacer';
+    const prev = document.createElement('button');
+    prev.className = 'btn small'; prev.innerHTML = '<i class="bi bi-chevron-left"></i> Prev';
+    prev.disabled = page <= 1; prev.onclick = () => onPage(page - 1);
+    const next = document.createElement('button');
+    next.className = 'btn small'; next.innerHTML = 'Next <i class="bi bi-chevron-right"></i>';
+    next.disabled = page >= total_pages; next.onclick = () => onPage(page + 1);
+    el.appendChild(info); el.appendChild(spacer); el.appendChild(prev); el.appendChild(next);
+}
+
+// ---------------- controls ----------------
+function controlPlayer(action) {
+    fetch(`/api/player/control/${action}`, {method:'POST'})
+        .then(r => r.json())
+        .then(d => toast(d.message || action, d.success ? 'ok' : 'err'))
+        .catch(() => toast('Player control failed', 'err'));
+}
+
+function triggerScan() {
+    toast('Scanning video folder…', 'info');
+    fetch('/api/scan', {method:'POST'}).then(r=>r.json())
+        .then(d => { toast(d.message || 'Scan complete', d.success ? 'ok' : 'err'); if (d.success) fetchVideos(); })
+        .catch(() => toast('Scan failed', 'err'));
+}
+
+function buildAllPlaylist() {
+    if (!confirm('Rebuild the playlist from every enabled video and restart playback now?')) return;
+    fetch('/api/playlist/build-all', {method:'POST'}).then(r=>r.json()).then(d => {
+        if (d.success) {
+            toast(d.message, 'ok');
+            loadStatus();
+            if (document.getElementById('page-playlist').classList.contains('active')) fetchPlaylist();
+            if (document.getElementById('page-dashboard').classList.contains('active')) loadDashboardPreview();
+        } else {
+            toast(d.error || 'Failed to build playlist', 'err');
+        }
+    }).catch(() => toast('Connection error', 'err'));
+}
+
+// ---------------- on-screen clock overlay ----------------
+let clockEnabled = true;
+
+function loadClockSetting() {
+    fetch('/api/settings/clock').then(r => r.json()).then(d => {
+        clockEnabled = !!d.enabled;
+        document.getElementById('clock-switch').classList.toggle('on', clockEnabled);
+    });
+}
+
+function toggleClockOverlay() {
+    const next = !clockEnabled;
+    fetch('/api/settings/clock', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ enabled: next })
+    }).then(r => r.json()).then(d => {
+        if (d.success) {
+            clockEnabled = d.enabled;
+            document.getElementById('clock-switch').classList.toggle('on', clockEnabled);
+            toast(clockEnabled ? 'On-screen clock enabled' : 'On-screen clock disabled', 'ok');
+        } else {
+            toast(d.error || 'Failed to update', 'err');
+        }
+    }).catch(() => toast('Connection error', 'err'));
+}
+
+// ---------------- stream badge sync ----------------
+fetch('/api/stream/status').then(r => r.json()).catch(() => {});
+
+// ---------------- helpers ----------------
+function fmtDur(s) {
+    const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = Math.round(s%60);
+    if (h > 0) return `${h}:${m<10?'0':''}${m}:${sec<10?'0':''}${sec}`;
+    return `${m}:${sec<10?'0':''}${sec}`;
+}
+function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str ?? '';
+    return div.innerHTML;
+}
+function relativeTime(sqliteTimestamp) {
+    if (!sqliteTimestamp) return '';
+    const then = new Date(sqliteTimestamp.replace(' ', 'T'));
+    if (isNaN(then)) return '';
+    const secs = Math.max(0, Math.floor((Date.now() - then.getTime()) / 1000));
+    if (secs < 60) return 'just now';
+    if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
+    if (secs < 86400) return Math.floor(secs / 3600) + 'h ago';
+    return Math.floor(secs / 86400) + 'd ago';
+}
+
+// ---------------- init ----------------
+setConn(false);
+loadStatus();
+loadDashboardPreview();
+loadRecent();
+loadClockSetting();
+setInterval(loadStatus, 15000);
+setInterval(() => { if (document.getElementById('page-dashboard').classList.contains('active')) loadRecent(); }, 20000);
+</script>
+</body>
+</html>

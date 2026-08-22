@@ -1,0 +1,21 @@
+[Unit]
+Description=Digital Signage Web Interface
+After=network.target
+
+[Service]
+Type=simple
+User=joe
+Group=joe
+WorkingDirectory=/home/joe/signage/web
+Environment="PATH=/home/joe/signage/venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="DISPLAY=:0"
+Environment="XAUTHORITY=/home/joe/.Xauthority"
+EnvironmentFile=/etc/signage-web.env
+ExecStart=/home/joe/signage/venv/bin/gunicorn --worker-class eventlet -w 1 --bind 0.0.0.0:5000 --timeout 60 app:app
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
