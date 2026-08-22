@@ -1,0 +1,10 @@
+Flask==3.1.3
+Flask-SocketIO==5.6.1
+python-socketio==5.16.1
+python-engineio==4.13.1
+Werkzeug==3.1.8
+watchdog==6.0.0
+
+# Production server (web/app.py) - see deploy/signage-web.service
+gunicorn<23
+eventlet==0.41.2

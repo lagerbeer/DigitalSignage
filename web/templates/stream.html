@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Signage Stream</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+<style>
+    :root {
+        --bg: #0b0e14; --surface: #12151c; --surface-2: #171b24; --border: #232838;
+        --text: #e6e9ef; --muted: #8b93a7; --accent: #5b8cff;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+        background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; font-family: 'Inter', -apple-system, sans-serif; gap: 1rem; padding: 1rem;
+    }
+    .heading { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
+    .heading .bi { color: var(--accent); }
+    .frame { width: 100%; max-width: 1280px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #000; }
+    video { width: 100%; max-height: 78vh; display: block; background: #000; }
+    #status { font-size: 0.82rem; color: var(--muted); }
+    #controls { display: flex; gap: 0.6rem; }
+    button {
+        padding: 0.5rem 1.1rem; background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+        border-radius: 8px; cursor: pointer; font-size: 0.85rem; font-weight: 500; font-family: inherit;
+        display: inline-flex; align-items: center; gap: 0.4rem; transition: all .15s;
+    }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+    <div class="heading"><i class="bi bi-cast"></i> Live Signage Stream</div>
+    <div class="frame"><video id="video" controls autoplay muted playsinline></video></div>
+    <div id="status">Connecting…</div>
+    <div id="controls">
+        <button onclick="startStream()"><i class="bi bi-play-fill"></i> Start Stream</button>
+        <button onclick="stopStream()"><i class="bi bi-stop-fill"></i> Stop Stream</button>
+        <button onclick="location.href='/'"><i class="bi bi-grid-1x2-fill"></i> Control Panel</button>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const status = document.getElementById('status');
+        const src = '/stream/hls/stream.m3u8';
+        let hls = null;
+
+        function initPlayer() {
+            if (hls) { hls.destroy(); hls = null; }
+            if (Hls.isSupported()) {
+                hls = new Hls({
+                    lowLatencyMode: true,
+                    liveSyncDurationCount: 2,
+                    liveMaxLatencyDurationCount: 4,
+                    maxLiveSyncPlaybackRate: 1.5,
+                });
+                hls.loadSource(src);
+                hls.attachMedia(video);
+                hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                    video.play();
+                    status.textContent = 'Streaming live';
+                });
+                hls.on(Hls.Events.ERROR, (e, data) => {
+                    if (data.fatal) {
+                        status.textContent = 'Stream not available — start it below';
+                        setTimeout(initPlayer, 5000);
+                    }
+                });
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                video.src = src;
+                video.play();
+                status.textContent = 'Streaming live';
+            } else {
+                status.textContent = 'Your browser does not support HLS streaming';
+            }
+        }
+
+        function startStream() {
+            fetch('/api/stream/start', { method: 'POST' })
+                .then(() => { status.textContent = 'Starting stream...'; setTimeout(initPlayer, 3000); });
+        }
+
+        function stopStream() {
+            fetch('/api/stream/stop', { method: 'POST' })
+                .then(() => { status.textContent = 'Stream stopped'; if (hls) { hls.destroy(); hls = null; } });
+        }
+
+        fetch('/api/stream/status')
+            .then(r => r.json())
+            .then(d => {
+                if (d.streaming) { initPlayer(); }
+                else { status.textContent = 'Stream not started — click Start Stream'; }
+            });
+    </script>
+</body>
+</html>

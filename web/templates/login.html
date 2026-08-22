@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign in — Signage Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+:root {
+    --bg: #0b0e14; --surface: #12151c; --surface-2: #171b24; --border: #232838;
+    --text: #e6e9ef; --muted: #8b93a7; --accent: #5b8cff; --accent-dim: rgba(91,140,255,.14); --danger: #ef5350;
+}
+* { box-sizing: border-box; }
+body {
+    background: var(--bg); color: var(--text); margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased; padding: 1.5rem;
+}
+.card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 2.2rem 2rem; width: 100%; max-width: 360px;
+}
+.brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 800; font-size: 1.1rem; margin-bottom: 0.3rem; }
+.brand .bi { color: var(--accent); font-size: 1.3rem; }
+.sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 1.7rem; }
+label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.35rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.field { margin-bottom: 1.1rem; }
+input {
+    width: 100%; background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 0.65rem 0.9rem; font-size: 0.92rem; font-family: inherit; transition: border-color .15s;
+}
+input:focus { outline: none; border-color: var(--accent); }
+button {
+    width: 100%; background: var(--accent); border: none; color: #fff; border-radius: 8px;
+    padding: 0.7rem 0.9rem; font-size: 0.92rem; font-weight: 600; cursor: pointer; margin-top: 0.4rem;
+    font-family: inherit; transition: background .15s;
+}
+button:hover { background: #4879ee; }
+.error {
+    background: rgba(239,83,80,.1); border: 1px solid rgba(239,83,80,.35); color: var(--danger);
+    border-radius: 8px; padding: 0.6rem 0.85rem; font-size: 0.83rem; margin-bottom: 1.1rem;
+    display: flex; align-items: center; gap: 0.5rem;
+}
+</style>
+</head>
+<body>
+<div class="card">
+    <div class="brand"><i class="bi bi-tv-fill"></i> Signage Control</div>
+    <div class="sub">Sign in to manage the video player and playlist.</div>
+    {% if error %}
+    <div class="error"><i class="bi bi-exclamation-triangle-fill"></i> {{ error }}</div>
+    {% endif %}
+    <form method="post">
+        <div class="field">
+            <label for="username">Username</label>
+            <input type="text" id="username" name="username" autocomplete="username" autofocus required>
+        </div>
+        <div class="field">
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" autocomplete="current-password" required>
+        </div>
+        <button type="submit"><i class="bi bi-box-arrow-in-right"></i> Sign in</button>
+    </form>
+</div>
+</body>
+</html>

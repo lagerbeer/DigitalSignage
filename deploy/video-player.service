@@ -1,0 +1,21 @@
+[Unit]
+Description=Digital Signage Video Player
+After=network.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=joe
+Group=joe
+WorkingDirectory=/home/joe/signage
+Environment="PATH=/home/joe/signage/venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="DISPLAY=:0"
+Environment="XAUTHORITY=/home/joe/.Xauthority"
+ExecStart=/home/joe/signage/venv/bin/python /home/joe/signage/player/player_daemon.py
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

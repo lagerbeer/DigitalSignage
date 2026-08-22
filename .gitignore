@@ -1,0 +1,8 @@
+venv/
+__pycache__/
+*.pyc
+database/
+logs/
+backups/
+.flask_secret
+clock_state
