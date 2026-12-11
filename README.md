@@ -8,14 +8,16 @@ playlist, and player from anywhere on the network.
 
 Two long-running services:
 
-- **`video-player.service`** - `player/player_daemon.py` watches the video
-  folder for changes (via `watchdog`) and keeps `working_original.sh`
-  running, which launches `mpv` full-screen with the current playlist,
+- **`video-player.service`** - `player/player_daemon.py` keeps
+  `working_original.sh` running, which launches `mpv` full-screen with the current playlist,
   looping forever. If `mpv` exits for any reason it's relaunched
   automatically within a couple of seconds.
 - **`signage-web.service`** - `web/app.py`, a Flask + Flask-SocketIO
   dashboard (served via `gunicorn` + `eventlet`) that reads/writes the same
   SQLite database and talks to the running `mpv` over its JSON IPC socket.
+  Every 15 seconds it also syncs the library with the video folder: new
+  files are added, deleted files are removed, a fresh playlist goes live, and
+  any open dashboard refreshes itself.
 
 The two communicate through three shared files: the SQLite database (video
 library + playlist), `/tmp/playlist.txt` (the playlist `mpv` actually
@@ -29,8 +31,12 @@ plays), and `/tmp/mpv-ipc` (a Unix socket for live player control).
 - **One-click playlist** - "Select All Videos" shuffles every enabled video
   into the live playlist and applies it immediately, no restart needed for
   the change to take effect (mpv is signaled to pick up the new file).
+- **Automatic library sync** - add or delete videos in the folder (over the
+  network, or by unplugging the drive and editing it on another computer) and
+  the library, playlist and dashboard follow within about 15 seconds. Files
+  still being copied are picked up once they stop changing.
 - **Player controls** - restart, stop, skip next/previous, rescan the video
-  folder for new files.
+  folder now.
 - **Live preview** - a low-latency HLS stream of the actual display output
   (via `ffmpeg` X11 screen capture), viewable from `/stream`.
 - **On-screen clock** - an optional live date/time overlay burned into the
@@ -53,7 +59,7 @@ web/
     login.html             Login page
     stream.html            Live HLS preview page
 player/
-  player_daemon.py        Watches the video folder, keeps the player script running
+  player_daemon.py        Keeps the player script running
   clock.lua                mpv script: on-screen date/time overlay
 working_original.sh        Launches mpv with the current playlist (+ clock.lua)
 scan_videos.py              Standalone CLI: rescans the video folder into the DB
@@ -101,10 +107,44 @@ both values, and `chmod 600` it - the shipped `deploy/signage-web.service`
 unit loads it via `EnvironmentFile=`. If these aren't set, the dashboard
 still runs but rejects every login attempt.
 
-Paths that are currently hardcoded in `web/app.py` / `player/player_daemon.py`
-/ `working_original.sh` and will need adjusting for your setup: the video
-folder (`/srv/videos`), the SQLite DB path (`~/signage/database/signage.db`),
-and the mpv IPC/playlist paths under `/tmp`.
+The video folder defaults to `/srv/videos` and is set with the
+`SIGNAGE_VIDEO_DIR` environment variable in **both** systemd units (see
+below for an external drive). Other paths are still hardcoded: the SQLite DB
+(`~/signage/database/signage.db`) and the mpv IPC/playlist files under `/tmp`.
+
+### Using an external drive
+
+An SD card fills up fast; the videos can live on a USB hard drive instead.
+
+1. **Format** the drive as ext4 if it will only ever be used by this
+   machine (most reliable). Use exFAT if you want to plug it into a
+   Windows/Mac PC to copy videos onto it.
+2. **Find its UUID:** `lsblk -f` (e.g. `sda1 ... UUID=1234-ABCD`).
+3. **Mount it at a fixed place on every boot.** Create the folder
+   (`sudo mkdir -p /mnt/videos`) and add one line to `/etc/fstab`:
+
+   ```
+   # ext4
+   UUID=<uuid>  /mnt/videos  ext4   defaults,nofail,x-systemd.device-timeout=10  0  2
+   # exFAT (videos owned by the service user, uid/gid from `id joe`)
+   UUID=<uuid>  /mnt/videos  exfat  defaults,nofail,uid=1000,gid=1000,x-systemd.device-timeout=10  0  0
+   ```
+
+   `nofail` lets the machine boot normally if the drive is unplugged. Then
+   `sudo systemctl daemon-reload && sudo mount -a && df -h /mnt/videos`.
+   For ext4, also `sudo chown -R joe:joe /mnt/videos`.
+4. **Copy the existing videos across:** `rsync -a --info=progress2 /srv/videos/ /mnt/videos/`
+5. **Point both units at it:** set `Environment="SIGNAGE_VIDEO_DIR=/mnt/videos"`
+   in `video-player.service` and `signage-web.service`, then
+   `sudo systemctl daemon-reload && sudo systemctl restart signage-web video-player`.
+   Within ~15 s the library switches over. Videos are matched by filename,
+   so their enabled/disabled setting and play counts carry over.
+6. Once the dashboard shows everything playing from the drive, delete the
+   old copies on the SD card to free the space.
+
+If the drive is missing, the dashboard shows a warning and the library is
+left untouched (an empty mount point is never taken to mean "all videos were
+deleted"); the player waits and resumes when the drive is back.
 
 ### Running
 

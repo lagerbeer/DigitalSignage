@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
+"""Keeps the player script (working_original.sh -> mpv) running.
 
-import glob
-import json
+Keeping the library and playlist in step with the video folder is done by
+the web app (web/app.py, sync_library), which rewrites the playlist and
+restarts mpv when videos are added or removed.
+"""
+
 import os
-import random
-import sqlite3
 import subprocess
 import sys
 import time
 import logging
 import signal
-import threading
 
-from watchdog.observers import Observer
-from watchdog.events import FileSystemEventHandler
-
-VIDEO_DIR = '/srv/videos'
-DB_PATH = os.path.expanduser('~/signage/database/signage.db')
-PLAYLIST_FILE = '/tmp/playlist.txt'
 log_file = os.path.expanduser('~/signage/logs/player.log')
 
 logging.basicConfig(
@@ -25,86 +20,6 @@ logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
-
-
-def reload_playlist():
-    """Regenerate playlist from disk and restart mpv."""
-    try:
-        videos = glob.glob(f'{VIDEO_DIR}/*.mp4')
-        random.shuffle(videos)
-        with open(PLAYLIST_FILE, 'w') as f:
-            f.write('\n'.join(videos) + '\n')
-        subprocess.run(['pkill', '-f', 'mpv'], stderr=subprocess.DEVNULL)
-        logging.info(f"Playlist reloaded with {len(videos)} videos")
-    except Exception as e:
-        logging.error(f"Playlist reload error: {e}")
-
-
-def db_add_video(filepath):
-    filename = os.path.basename(filepath)
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT id FROM videos WHERE filepath=?", (filepath,))
-        if cursor.fetchone():
-            conn.close()
-            return
-        cursor.execute("""
-            INSERT INTO videos (filename, filepath, duration, added_date, enabled)
-            VALUES (?, ?, 0, datetime('now'), 1)
-        """, (filename, filepath))
-        video_id = cursor.lastrowid
-        cursor.execute("SELECT MAX(position) FROM playlist")
-        row = cursor.fetchone()
-        next_pos = (row[0] or 0) + 1
-        cursor.execute("INSERT INTO playlist (video_id, position) VALUES (?, ?)",
-                       (video_id, next_pos))
-        conn.commit()
-        conn.close()
-        logging.info(f"Added to DB: {filename}")
-    except Exception as e:
-        logging.error(f"DB add error for {filename}: {e}")
-
-
-def db_remove_video(filepath):
-    filename = os.path.basename(filepath)
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT id FROM videos WHERE filepath=?", (filepath,))
-        row = cursor.fetchone()
-        if row:
-            cursor.execute("DELETE FROM playlist WHERE video_id=?", (row[0],))
-            cursor.execute("DELETE FROM videos WHERE id=?", (row[0],))
-            conn.commit()
-            logging.info(f"Removed from DB: {filename}")
-        conn.close()
-    except Exception as e:
-        logging.error(f"DB remove error for {filename}: {e}")
-
-
-class VideoFolderHandler(FileSystemEventHandler):
-    def _is_mp4(self, path):
-        return path.lower().endswith('.mp4')
-
-    def on_created(self, event):
-        if not event.is_directory and self._is_mp4(event.src_path):
-            time.sleep(2)  # wait for file to finish copying
-            db_add_video(event.src_path)
-            reload_playlist()
-
-    def on_deleted(self, event):
-        if not event.is_directory and self._is_mp4(event.src_path):
-            db_remove_video(event.src_path)
-            reload_playlist()
-
-    def on_moved(self, event):
-        if not event.is_directory:
-            if self._is_mp4(event.src_path):
-                db_remove_video(event.src_path)
-            if self._is_mp4(event.dest_path):
-                db_add_video(event.dest_path)
-            reload_playlist()
 
 
 class VideoPlayer:
@@ -121,22 +36,16 @@ class VideoPlayer:
             self.process.terminate()
         sys.exit(0)
 
-    def start_watcher(self):
-        observer = Observer()
-        observer.schedule(VideoFolderHandler(), VIDEO_DIR, recursive=False)
-        observer.daemon = True
-        observer.start()
-        logging.info(f"Watching {VIDEO_DIR} for changes")
-
     def run(self):
-        logging.info("Starting video player daemon")
-        self.start_watcher()
+        logging.info("Starting video player daemon "
+                     f"(videos: {os.environ.get('SIGNAGE_VIDEO_DIR', '/srv/videos')})")
 
         script_path = os.path.expanduser('~/signage/working_original.sh')
         if not os.path.exists(script_path):
             logging.error(f"Player script not found at {script_path}")
             return
 
+        # The script inherits this environment, including SIGNAGE_VIDEO_DIR.
         self.process = subprocess.Popen(
             ['/bin/bash', script_path],
             stdout=subprocess.DEVNULL,

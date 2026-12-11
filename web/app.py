@@ -16,12 +16,16 @@ import os
 import glob
 import threading
 import random
+import time
 import socket as pysocket
 from datetime import timedelta
 
 STREAM_DIR = '/dev/shm/hls_stream'
 DB_PATH = os.path.expanduser('~/signage/database/signage.db')
-VIDEO_DIR = '/srv/videos'
+# Where the videos live - e.g. the mount point of an external drive.
+# Set SIGNAGE_VIDEO_DIR in both systemd units to change it.
+VIDEO_DIR = os.environ.get('SIGNAGE_VIDEO_DIR', '/srv/videos').rstrip('/') or '/'
+LIBRARY_SYNC_INTERVAL = 15  # seconds between automatic library syncs
 PLAYLIST_FILE = '/tmp/playlist.txt'
 MPV_IPC = '/tmp/mpv-ipc'
 CLOCK_STATE_FILE = os.path.expanduser('~/signage/clock_state')
@@ -209,6 +213,8 @@ def build_status():
         'video_total': video_total,
         'playlist_count': playlist_count,
         'uptime': get_uptime(),
+        'library_available': _library_available,
+        'video_dir': VIDEO_DIR,
     }
 
 
@@ -240,13 +246,170 @@ def _log_playback_change(current_video):
 
 def background_updater():
     """Pushes a fresh, real status snapshot to every connected browser every
-    few seconds so the dashboard updates live without polling, and records
-    playback history along the way."""
+    few seconds so the dashboard updates live without polling, records
+    playback history, and keeps the library in step with the video folder."""
+    last_sync = 0
     while True:
         socketio.sleep(5)
+        if time.monotonic() - last_sync >= LIBRARY_SYNC_INTERVAL:
+            last_sync = time.monotonic()
+            try:
+                sync_library()
+            except Exception as e:  # never let a sync error kill the status pusher
+                print(f'Library sync failed: {e}', file=sys.stderr)
         status = build_status()
         _log_playback_change(status.get('current_video'))
         socketio.emit('status_update', status)
+
+
+# ------------------------------------------------------------------ library sync
+#
+# The database is reconciled against what is actually on disk by polling,
+# rather than by filesystem events: inotify misses changes made while the
+# drive was unplugged, made on another computer, or made before the drive was
+# mounted, and a bulk copy would otherwise restart the player once per file.
+
+_sync_lock = threading.Lock()
+_library_available = True  # False while VIDEO_DIR looks unplugged/empty
+_seen_files = {}  # path -> (size, mtime) from the previous pass, to spot files still copying
+SETTLED_AGE = 120  # a file untouched this many seconds is treated as fully copied
+SKIP_DIRS = {'System Volume Information', '$RECYCLE.BIN', 'lost+found'}
+
+
+def list_video_files():
+    """Every video file under VIDEO_DIR, as {path: (size, mtime)}. Skips
+    hidden files (macOS '._' files, rsync temp files) and OS junk folders
+    that Windows/macOS leave on removable drives."""
+    found = {}
+    for root, dirs, files in os.walk(VIDEO_DIR):
+        dirs[:] = [d for d in dirs if not d.startswith(('.', '$')) and d not in SKIP_DIRS]
+        for fname in files:
+            if fname.startswith('.') or not fname.lower().endswith(VIDEO_EXTENSIONS):
+                continue
+            fpath = os.path.join(root, fname)
+            try:
+                st = os.stat(fpath)
+            except OSError:
+                continue
+            found[fpath] = (st.st_size, st.st_mtime)
+    return found
+
+
+def probe_video(fpath):
+    duration = width = height = 0
+    try:
+        probe = subprocess.run(
+            ['ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_streams', '-show_format', fpath],
+            capture_output=True, text=True, timeout=30
+        )
+        info = json.loads(probe.stdout)
+        duration = int(float(info.get('format', {}).get('duration', 0)))
+        for stream in info.get('streams', []):
+            if stream.get('codec_type') == 'video':
+                width, height = stream.get('width', 0), stream.get('height', 0)
+                break
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError):
+        pass
+    return duration, width, height
+
+
+def sync_library():
+    """Brings the videos table in line with VIDEO_DIR: adds new files, drops
+    deleted ones, and puts a fresh playlist live if anything changed.
+    Returns a summary dict."""
+    global _library_available
+    with _sync_lock:
+        result = _sync_library_locked()
+    _library_available = result['available']
+    if result['added'] or result['removed'] or result['moved']:
+        rebuild_playlist()
+        socketio.emit('library_changed', result)
+    elif not os.path.exists(PLAYLIST_FILE) and result['available']:
+        rebuild_playlist()  # e.g. after a reboot cleared /tmp
+    return result
+
+
+def _sync_library_locked():
+    on_disk = list_video_files() if os.path.isdir(VIDEO_DIR) else {}
+    result = {'added': 0, 'removed': 0, 'moved': 0, 'pending': 0, 'available': True}
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('SELECT id, filename, filepath FROM videos')
+    rows = cursor.fetchall()
+
+    # Safety: an unplugged drive looks exactly like "every video was deleted"
+    # (the bare mount point is an empty folder). Never wipe the library on
+    # that basis - wait for the drive to come back.
+    if not on_disk and rows:
+        conn.close()
+        result['available'] = False
+        return result
+
+    known = {r['filepath'] for r in rows}
+    missing = [r for r in rows if r['filepath'] not in on_disk]
+    missing_by_name = {}
+    for r in missing:
+        missing_by_name.setdefault(r['filename'], r)
+
+    now = time.time()
+    for fpath, (size, mtime) in sorted(on_disk.items()):
+        if fpath in known:
+            continue
+        settled = _seen_files.get(fpath) == (size, mtime) or now - mtime > SETTLED_AGE
+        if not settled or size == 0:
+            result['pending'] += 1  # still being copied - pick it up next pass
+            continue
+        fname = os.path.basename(fpath)
+        moved = missing_by_name.pop(fname, None)
+        if moved is not None:
+            # Same file, new location (e.g. moved to the external drive or
+            # into a subfolder) - keep its enabled flag and play count.
+            cursor.execute('UPDATE videos SET filepath=? WHERE id=?', (fpath, moved['id']))
+            missing.remove(moved)
+            result['moved'] += 1
+            continue
+        duration, width, height = probe_video(fpath)
+        cursor.execute(
+            'INSERT INTO videos (filename, filepath, duration, width, height, filesize) VALUES (?,?,?,?,?,?)',
+            (fname, fpath, duration, width, height, size)
+        )
+        result['added'] += 1
+
+    for r in missing:
+        cursor.execute('DELETE FROM playlist WHERE video_id=?', (r['id'],))
+        cursor.execute('DELETE FROM videos WHERE id=?', (r['id'],))
+        result['removed'] += 1
+
+    conn.commit()
+    conn.close()
+    _seen_files.clear()
+    _seen_files.update(on_disk)
+    return result
+
+
+def rebuild_playlist():
+    """Shuffles every enabled video into the live playlist (file + DB table)
+    and restarts mpv so it plays the new list. Returns the video count."""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('SELECT id, filepath FROM videos WHERE enabled = 1')
+    rows = list(cursor.fetchall())
+    random.shuffle(rows)
+
+    with open(PLAYLIST_FILE, 'w') as f:
+        f.write(''.join(r['filepath'] + '\n' for r in rows))
+
+    cursor.execute('DELETE FROM playlist')
+    cursor.executemany('INSERT INTO playlist (video_id, position) VALUES (?, ?)',
+                       [(r['id'], i) for i, r in enumerate(rows)])
+    conn.commit()
+    conn.close()
+
+    # The player script relaunches mpv automatically whenever it exits,
+    # picking up the freshly written playlist file.
+    subprocess.run(['pkill', '-f', 'mpv'], stderr=subprocess.DEVNULL)
+    return len(rows)
 
 
 # ------------------------------------------------------------------- HLS preview
@@ -329,13 +492,14 @@ def _disk_stat_df(path):
         result = subprocess.run(['df', '-B1', path], capture_output=True, text=True)
         parts = result.stdout.strip().split('\n')[-1].split()
         total, used, free, source = int(parts[1]), int(parts[2]), int(parts[3]), parts[0]
+        root = subprocess.run(['df', '/'], capture_output=True, text=True).stdout.strip().split('\n')[-1].split()[0]
         return {
             'source': source,
             'total_gb': round(total / 1e9, 1),
             'used_gb': round(used / 1e9, 1),
             'free_gb': round(free / 1e9, 1),
             'percent': round((used / total) * 100) if total else 0,
-            'same_as_system': source == '/'
+            'same_as_system': source == root,
         }
     except (OSError, IndexError, ValueError):
         return {'total_gb': 0, 'used_gb': 0, 'free_gb': 0, 'percent': 0, 'same_as_system': True}
@@ -431,46 +595,15 @@ def api_bulk_toggle_videos():
 @login_required
 def api_scan():
     try:
-        conn = get_db()
-        cursor = conn.cursor()
-        added = skipped = 0
-
-        for root, _dirs, files in os.walk(VIDEO_DIR):
-            for fname in files:
-                if not fname.lower().endswith(VIDEO_EXTENSIONS):
-                    continue
-                fpath = os.path.join(root, fname)
-                cursor.execute('SELECT id FROM videos WHERE filepath=?', (fpath,))
-                if cursor.fetchone():
-                    skipped += 1
-                    continue
-                fsize = os.path.getsize(fpath)
-                duration = width = height = 0
-                try:
-                    probe = subprocess.run(
-                        ['ffprobe', '-v', 'quiet', '-print_format', 'json', '-show_streams', '-show_format', fpath],
-                        capture_output=True, text=True, timeout=10
-                    )
-                    info = json.loads(probe.stdout)
-                    duration = int(float(info.get('format', {}).get('duration', 0)))
-                    for stream in info.get('streams', []):
-                        if stream.get('codec_type') == 'video':
-                            width, height = stream.get('width', 0), stream.get('height', 0)
-                            break
-                except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError):
-                    pass
-                cursor.execute(
-                    'INSERT INTO videos (filename, filepath, duration, width, height, filesize) VALUES (?,?,?,?,?,?)',
-                    (fname, fpath, duration, width, height, fsize)
-                )
-                added += 1
-
-        conn.commit()
-        conn.close()
-        return jsonify({'success': True, 'added': added, 'skipped': skipped,
-                         'message': f'Scan complete: {added} new, {skipped} already indexed'})
+        r = sync_library()
     except OSError as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+    if not r['available']:
+        return jsonify({'success': False, 'error': f'No videos found in {VIDEO_DIR} - is the video drive plugged in and mounted?'}), 503
+    msg = f"Scan complete: {r['added']} new, {r['removed']} removed"
+    if r['pending']:
+        msg += f", {r['pending']} still copying"
+    return jsonify({'success': True, **r, 'message': msg})
 
 
 # ------------------------------------------------------------------- playlist API
@@ -506,34 +639,13 @@ def api_build_playlist_all():
     """Selects every enabled video, shuffles it, and puts it live - this is
     the one-click 'select all videos' action."""
     try:
-        conn = get_db()
-        cursor = conn.cursor()
-        cursor.execute('SELECT id, filepath FROM videos WHERE enabled = 1')
-        rows = list(cursor.fetchall())
-
-        if not rows:
-            conn.close()
-            return jsonify({'success': False, 'error': 'No enabled videos found'}), 400
-
-        random.shuffle(rows)
-
-        with open(PLAYLIST_FILE, 'w') as f:
-            f.write('\n'.join(r['filepath'] for r in rows) + '\n')
-
-        cursor.execute('DELETE FROM playlist')
-        cursor.executemany('INSERT INTO playlist (video_id, position) VALUES (?, ?)',
-                            [(r['id'], i) for i, r in enumerate(rows)])
-        conn.commit()
-        conn.close()
-
-        # The player script relaunches mpv automatically whenever it exits,
-        # picking up the freshly written playlist file.
-        subprocess.run(['pkill', '-f', 'mpv'], stderr=subprocess.DEVNULL)
-
-        return jsonify({'success': True, 'count': len(rows),
-                         'message': f'Playlist rebuilt with all {len(rows)} enabled videos'})
+        count = rebuild_playlist()
     except OSError as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+    if not count:
+        return jsonify({'success': False, 'error': 'No enabled videos found'}), 400
+    return jsonify({'success': True, 'count': count,
+                    'message': f'Playlist rebuilt with all {count} enabled videos'})
 
 
 # -------------------------------------------------------------------- player API

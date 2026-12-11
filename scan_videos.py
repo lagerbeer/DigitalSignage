@@ -9,8 +9,7 @@ import subprocess
 from datetime import datetime
 
 DB_PATH = os.path.expanduser('~/signage/database/signage.db')
-#VIDEO_DIR = '/mnt/videos'
-VIDEO_DIR = '/srv/videos'
+VIDEO_DIR = os.environ.get('SIGNAGE_VIDEO_DIR', '/srv/videos')
 
 def get_video_info(filepath):
     """Get video duration using ffprobe"""
@@ -35,6 +34,13 @@ def scan_videos():
     
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
+
+    # An unmounted drive leaves an empty mount point - don't treat that as
+    # "every video was deleted".
+    if not any(f.lower().endswith('.mp4') for f in os.listdir(VIDEO_DIR)):
+        print(f"Error: no videos in {VIDEO_DIR} - is the video drive mounted? Not changing the database.")
+        conn.close()
+        return
 
     # Remove DB entries for files that no longer exist on disk
     cursor.execute("SELECT id, filepath FROM videos")

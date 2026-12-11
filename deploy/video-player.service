@@ -10,6 +10,9 @@ Group=joe
 WorkingDirectory=/home/joe/signage
 Environment="PATH=/home/joe/signage/venv/bin:/usr/local/bin:/usr/bin:/bin"
 Environment="DISPLAY=:0"
+# Video folder - must be the same in both units. Point it at the external
+# drive's mount point (see README "Using an external drive").
+Environment="SIGNAGE_VIDEO_DIR=/srv/videos"
 Environment="XAUTHORITY=/home/joe/.Xauthority"
 ExecStart=/home/joe/signage/venv/bin/python /home/joe/signage/player/player_daemon.py
 Restart=always
