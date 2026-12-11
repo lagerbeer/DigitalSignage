@@ -275,6 +275,12 @@ body {
         </div>
     </div>
 
+    <div class="card" id="drive-warning" style="display:none;margin-bottom:1rem;padding:.8rem 1.1rem;border-color:var(--danger);color:var(--danger)">
+        <i class="bi bi-exclamation-triangle-fill"></i>
+        No videos found in <code id="drive-warning-path"></code> &mdash; is the video drive plugged in and mounted?
+        The library is kept as-is until it comes back.
+    </div>
+
     <div class="controls-bar">
         <span class="group-label">Player</span>
         <button class="btn" onclick="controlPlayer('restart')"><i class="bi bi-arrow-repeat"></i> Restart</button>
@@ -404,6 +410,23 @@ setInterval(() => { document.getElementById('clock').textContent = new Date().to
 socket.on('connect', () => setConn(true));
 socket.on('disconnect', () => setConn(false));
 socket.on('status_update', applyStatus);
+socket.on('library_changed', d => {
+    const parts = [];
+    if (d.added) parts.push(`${d.added} added`);
+    if (d.removed) parts.push(`${d.removed} removed`);
+    if (d.moved) parts.push(`${d.moved} moved`);
+    toast('Video library updated: ' + parts.join(', '), 'info');
+    refreshLibraryViews();
+});
+
+// Reloads whichever lists are on screen after the library or playlist changes.
+function refreshLibraryViews() {
+    loadStatus();
+    const active = name => document.getElementById('page-' + name).classList.contains('active');
+    if (active('videos')) fetchVideos();
+    if (active('playlist')) fetchPlaylist();
+    if (active('dashboard')) loadDashboardPreview();
+}
 
 function setConn(on) {
     document.getElementById('status-dot').className = 'dot ' + (on ? 'on' : 'off');
@@ -476,6 +499,10 @@ function applyStatus(data) {
     document.getElementById('kv-temp').textContent = data.cpu_temp ? data.cpu_temp + '°C' : 'N/A';
     document.getElementById('kv-videos').textContent = `${data.video_enabled ?? 0} enabled / ${data.video_total ?? 0} total`;
     document.getElementById('kv-playlist').textContent = data.playlist_count ?? 0;
+
+    const missing = data.library_available === false;
+    document.getElementById('drive-warning').style.display = missing ? '' : 'none';
+    document.getElementById('drive-warning-path').textContent = data.video_dir || '';
 }
 
 // ---------------- videos ----------------
@@ -505,6 +532,7 @@ function fetchVideos() {
         q: videoState.q, filter: videoState.filter
     });
     fetch('/api/videos?' + params).then(r => r.json()).then(data => {
+        if (videoState.page > data.total_pages) { videoState.page = data.total_pages; return fetchVideos(); }
         document.getElementById('video-count-label').textContent = data.total + ' video' + (data.total === 1 ? '' : 's');
         const tbody = document.getElementById('videos-tbody');
         if (!data.videos.length) {
@@ -555,6 +583,7 @@ let playlistState = { page: 1, pageSize: 50 };
 function fetchPlaylist() {
     const params = new URLSearchParams({ page: playlistState.page, page_size: playlistState.pageSize });
     fetch('/api/playlist?' + params).then(r => r.json()).then(data => {
+        if (playlistState.page > data.total_pages) { playlistState.page = data.total_pages; return fetchPlaylist(); }
         document.getElementById('playlist-desc').textContent =
             `The queue currently loaded into the player, in play order — ${data.total} video${data.total===1?'':'s'} total.`;
         const tbody = document.getElementById('playlist-tbody');
@@ -636,7 +665,7 @@ function controlPlayer(action) {
 function triggerScan() {
     toast('Scanning video folder…', 'info');
     fetch('/api/scan', {method:'POST'}).then(r=>r.json())
-        .then(d => { toast(d.message || 'Scan complete', d.success ? 'ok' : 'err'); if (d.success) fetchVideos(); })
+        .then(d => { toast(d.message || d.error || 'Scan complete', d.success ? 'ok' : 'err'); refreshLibraryViews(); })
         .catch(() => toast('Scan failed', 'err'));
 }
 
@@ -645,9 +674,7 @@ function buildAllPlaylist() {
     fetch('/api/playlist/build-all', {method:'POST'}).then(r=>r.json()).then(d => {
         if (d.success) {
             toast(d.message, 'ok');
-            loadStatus();
-            if (document.getElementById('page-playlist').classList.contains('active')) fetchPlaylist();
-            if (document.getElementById('page-dashboard').classList.contains('active')) loadDashboardPreview();
+            refreshLibraryViews();
         } else {
             toast(d.error || 'Failed to build playlist', 'err');
         }

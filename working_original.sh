@@ -2,7 +2,8 @@
 
 # Working video player - with debug logging
 
-VIDEO_DIR="/srv/videos"
+# Set SIGNAGE_VIDEO_DIR in video-player.service to use an external drive
+VIDEO_DIR="${SIGNAGE_VIDEO_DIR:-/srv/videos}"
 LOG_FILE="$HOME/signage/logs/working_original.log"
 PLAYLIST_FILE="/tmp/playlist.txt"
 CLOCK_SCRIPT="$HOME/signage/player/clock.lua"
@@ -18,9 +19,15 @@ log "=== STARTING PLAYER ==="
 pkill -f mpv
 sleep 1
 
-# Wait for videos
-while [ ! -d "$VIDEO_DIR" ] || [ -z "$(ls -A $VIDEO_DIR/*.mp4 2>/dev/null)" ]; do
-    log "Waiting for videos..."
+find_videos() {
+    find "$VIDEO_DIR" -type f ! -name '.*' \( -iname '*.mp4' -o -iname '*.mkv' -o -iname '*.avi' \
+        -o -iname '*.mov' -o -iname '*.wmv' -o -iname '*.flv' -o -iname '*.webm' -o -iname '*.m4v' \
+        -o -iname '*.ts' -o -iname '*.mpg' -o -iname '*.mpeg' \) 2>/dev/null
+}
+
+# Wait for videos (also covers an external drive that isn't mounted yet)
+while [ ! -d "$VIDEO_DIR" ] || [ -z "$(find_videos | head -1)" ]; do
+    log "Waiting for videos in $VIDEO_DIR..."
     sleep 5
 done
 
@@ -31,7 +38,7 @@ if [ -f "$PLAYLIST_FILE" ] && [ -s "$PLAYLIST_FILE" ]; then
     log "Using existing playlist"
 else
     log "Creating new playlist"
-    find "$VIDEO_DIR" -type f -iname "*.mp4" | shuf > "$PLAYLIST_FILE"
+    find_videos | shuf > "$PLAYLIST_FILE"
 fi
 
 VIDEO_COUNT=$(wc -l < "$PLAYLIST_FILE")
