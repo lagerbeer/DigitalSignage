@@ -167,3 +167,7 @@ The dashboard listens on port 5000.
 - The gunicorn unit runs a single worker (`-w 1`) - the live status pushes
   and playback-history logging rely on that; running multiple workers would
   duplicate both.
+
+## License
+
+[MIT](LICENSE) © 2026 lagerbeer
