@@ -4,6 +4,8 @@ A self-hosted digital signage system: a looping full-screen video player for
 a dedicated display, plus a web dashboard to manage the video library,
 playlist, and player from anywhere on the network.
 
+![Signage Control dashboard: player status, video library and drive stats, player controls, current video, up next and recently played](docs/dashboard.png)
+
 ## How it works
 
 Two long-running services:
